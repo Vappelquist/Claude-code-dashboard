@@ -101,14 +101,18 @@ export async function render(el, _p, query) {
     else newTab({ resume: query.get('resume'), cwd: query.get('cwd'), prompt: query.get('prompt') });
     if (location.hash.includes('?')) history.replaceState(null, '', '#/run');
   }
-  const [projects, version] = await Promise.all([api('projects.known'), api('runner.version')]);
+  const [projects, version, loc] = await Promise.all([api('projects.known'), api('runner.version'), api('runner.locate')]);
   const tabBar = h('div', { class: 'tabs' });
   const area = h('div');
   el.append(h('div', { class: 'row' }, h('div', { class: 'grow' }, h('h1', null, 'Command Center'),
-    h('p', { class: 'sub' }, version ? `Runs ${version} headless (claude -p) and streams the result. Use "Open in terminal" for the full interactive UI.` : '')),
+    h('p', { class: 'sub' }, version ? `Runs ${version} headless (claude -p) and streams the result. Use "Open in terminal" for the full interactive UI.` : ''),
+    loc ? h('p', { class: 'muted small mono', style: { marginTop: '-12px' }, title: loc.cmd }, `Using claude from ${loc.source}: ${loc.cmd}`) : null),
   ), tabBar, area);
   if (!version) {
-    area.append(h('div', { class: 'banner' }, 'The claude command was not found on PATH. Install it with ', h('code', null, 'npm install -g @anthropic-ai/claude-code'), ' and restart the dashboard.'));
+    area.append(h('div', { class: 'banner' }, loc
+      ? `Found claude at ${loc.cmd}, but it did not respond to --version. Try running it in a terminal to see why.`
+      : h('span', null, 'Claude Code CLI not found (looked on PATH, in ~\\.local\\bin, npm and the Claude desktop app). Install it with ',
+        h('code', null, 'npm install -g @anthropic-ai/claude-code'), ', then reopen this page.')));
   }
 
   let streamEl = null, meterEl = null, sendBtn = null, stopBtn = null;

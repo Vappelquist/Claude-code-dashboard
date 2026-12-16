@@ -45,7 +45,7 @@ export function legend(items) {
 /**
  * Stacked vertical bars. days: [{date, byModel:{m:v}}]; keys: model list (stack order).
  */
-export function stackedBars(el, { days, keys, height = 220, valueFmt = fmtTokens, labelFmt = (d) => d.slice(5) }) {
+export function stackedBars(el, { days, keys, height = 220, valueFmt = fmtTokens, labelFmt = (d) => d.slice(5), colorFor = modelColor }) {
   clear(el);
   el.classList.add('chart');
   if (!days.length) { el.append(h('div', { class: 'empty' }, 'No activity in this range')); return; }
@@ -80,13 +80,13 @@ export function stackedBars(el, { days, keys, height = 220, valueFmt = fmtTokens
       y -= hgt;
       if (top && hh > 4) {
         const r = Math.min(4, bw / 2);
-        g.append(s('path', { fill: modelColor(k), d: `M${x},${y + hh}V${y + r}Q${x},${y} ${x + r},${y}H${x + bw - r}Q${x + bw},${y} ${x + bw},${y + r}V${y + hh}Z` }));
-      } else g.append(s('rect', { x, y, width: bw, height: hh, fill: modelColor(k) }));
+        g.append(s('path', { fill: colorFor(k), d: `M${x},${y + hh}V${y + r}Q${x},${y} ${x + r},${y}H${x + bw - r}Q${x + bw},${y} ${x + bw},${y + r}V${y + hh}Z` }));
+      } else g.append(s('rect', { x, y, width: bw, height: hh, fill: colorFor(k) }));
     });
     // Hit target bigger than the mark: full column.
     const hit = s('rect', { x: L + i * step, y: T, width: step, height: ph, fill: 'transparent' });
     hit.addEventListener('mousemove', (e) => showTip(e, d.date, [
-      ...present.slice().reverse().map((k) => [shortModel(k), valueFmt(d.byModel[k]), modelColor(k)]),
+      ...present.slice().reverse().map((k) => [shortModel(k), valueFmt(d.byModel[k]), colorFor(k)]),
       ['Total', valueFmt(totals[i])],
     ]));
     hit.addEventListener('mouseleave', hideTip);
@@ -94,7 +94,7 @@ export function stackedBars(el, { days, keys, height = 220, valueFmt = fmtTokens
     svg.append(g);
   });
   el.append(svg);
-  if (keys.length > 1) el.append(legend(keys.map((k) => [shortModel(k), modelColor(k)])));
+  if (keys.length > 1) el.append(legend(keys.map((k) => [shortModel(k), colorFor(k)])));
 }
 
 /** GitHub-style activity heatmap over the last `weeks` weeks. byDay: [{date, tokens, sessions}] */

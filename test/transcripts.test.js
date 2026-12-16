@@ -63,6 +63,20 @@ test('index refresh, stats by day, cache hit rate, caching', async () => {
   assert.ok(idx.getSession('s1').entries.length > 0);
   assert.equal(idx.getSession('nope'), null);
 });
+test('byProject carries per-day tokens and cost that add up to byDay', async () => {
+  const idx = T.createIndex(PROJ);
+  await idx.refresh();
+  const st = idx.stats({});
+  const p = st.byProject[0];
+  assert.deepEqual(Object.keys(p.days).sort(), st.byDay.map((d) => d.date));
+  for (const d of st.byDay) {
+    assert.equal(p.days[d.date].tokens, d.tokens);
+    assert.ok(Math.abs(p.days[d.date].costUsd - d.costUsd) < 1e-12);
+  }
+  // A range only keeps the days inside it.
+  const later = idx.stats({ from: Date.parse('2026-11-02T00:00:00Z') });
+  assert.deepEqual(Object.keys(later.byProject[0].days), ['2026-11-02']);
+});
 test('stats date range filters sessions', async () => {
   const idx = T.createIndex(PROJ);
   await idx.refresh();
@@ -72,4 +86,18 @@ test('stats date range filters sessions', async () => {
 test('missing projects dir gives empty list', async () => {
   const idx = T.createIndex(path.join(PROJ, 'does-not-exist'));
   assert.deepEqual(await idx.refresh(), []);
+});
+
+test('activeMs sums only gaps of 5 minutes or less', () => {
+  const os = require('os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ccd-active-'));
+  const t0 = Date.parse('2026-01-01T10:00:00Z');
+  const lines = [0, 60e3, 120e3, 3600e3, 3630e3].map((d, i) => JSON.stringify({ type: 'system', uuid: `u${i}`, timestamp: new Date(t0 + d).toISOString() }));
+  const f = path.join(dir, 'a.jsonl');
+  fs.writeFileSync(f, lines.join('\n') + '\n');
+  assert.equal(T.parseSessionFile(f).activeMs, 150000);
+  const g = path.join(dir, 'b.jsonl');
+  fs.writeFileSync(g, JSON.stringify({ type: 'system', uuid: 'x' }) + '\n');
+  assert.equal(T.parseSessionFile(g).activeMs, 0);
+  fs.rmSync(dir, { recursive: true, force: true });
 });
