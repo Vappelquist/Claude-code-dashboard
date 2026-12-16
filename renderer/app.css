@@ -21,10 +21,13 @@
   --good: #3fb950; --warning: #d29922; --critical: #f85149;
   --radius: 8px;
   --mono: "Cascadia Code", Consolas, "SF Mono", monospace;
+  --sans: "DM Sans", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --display: "Bricolage Grotesque", var(--sans);
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text-primary);
-  font: 13px/1.45 "Segoe UI Variable", "Segoe UI", system-ui, sans-serif; }
+  font: 13px/1.45 var(--sans); }
+h1, h2, #sidebar .brand, .kpi .value { font-family: var(--display); letter-spacing: -.01em; }
 a { color: var(--accent); }
 code, pre, .mono { font-family: var(--mono); font-size: 12px; }
 pre { white-space: pre-wrap; word-break: break-word; margin: 0; }
