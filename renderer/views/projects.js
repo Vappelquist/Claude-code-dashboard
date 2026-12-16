@@ -86,6 +86,17 @@ function colorPicker(value) {
   return { el: wrap, get value() { return cur; } };
 }
 
+/** Start command input with one-click suggestions read from the project folder. */
+function startField(value = '', suggestions = []) {
+  const input = h('input', { type: 'text', value, placeholder: 'e.g. npm run dev, docker compose up' });
+  const chips = h('div', { class: 'row', style: { gap: '6px', marginTop: '2px' } });
+  const setSuggestions = (list) => {
+    clear(chips).append(...(list || []).map((c) => h('button', { type: 'button', class: 'chip', onclick: () => { input.value = c; } }, c)));
+  };
+  setSuggestions(suggestions);
+  return { input, setSuggestions, el: h('div', null, input, chips) };
+}
+
 /** Add-project dialog: GitHub (clone / link a local copy / link only), a local folder, or a recent folder. */
 async function addDialog(recentFolders, existingCount) {
   const defaults = await api('projects.defaults');
@@ -101,6 +112,7 @@ async function addDialog(recentFolders, existingCount) {
   const local = folderInput('', (p) => inspectInto(p));
   const own = folderInput('', (p) => inspectInto(p));
   let picked = null;
+  const start = startField();
 
   const repoName = () => { const m = url.value.trim().replace(/\.git\/?$/, '').replace(/\/$/, '').match(/([A-Za-z0-9_.-]+)$/); return m ? m[1] : ''; };
   function updatePreview() {
@@ -115,6 +127,7 @@ async function addDialog(recentFolders, existingCount) {
       if (!r.exists) { info.textContent = 'That folder does not exist.'; return; }
       info.textContent = [r.repoUrl ? `GitHub: ${repoShort(r.repoUrl)}` : 'No GitHub remote', r.hasClaudeMd ? 'CLAUDE.md found, it will be imported' : 'No CLAUDE.md yet'].join(' · ');
       if (mode === 'local' && r.repoUrl) picked = { repoUrl: r.repoUrl };
+      start.setSuggestions(r.startSuggestions);
     } catch { info.textContent = ''; }
   }
   url.addEventListener('input', updatePreview);
@@ -124,7 +137,7 @@ async function addDialog(recentFolders, existingCount) {
   const pane = h('div', { class: 'add-pane' });
   function drawBody() {
     clear(tabs).append(...[['github', 'GitHub repo'], ['local', 'Local folder'], ['recent', 'Recent activity']]
-      .map(([k, l]) => h('button', { type: 'button', class: mode === k ? 'active' : '', onclick: () => { mode = k; info.textContent = ''; picked = null; drawBody(); } }, l)));
+      .map(([k, l]) => h('button', { type: 'button', class: mode === k ? 'active' : '', onclick: () => { mode = k; info.textContent = ''; picked = null; start.setSuggestions([]); drawBody(); } }, l)));
     clear(pane);
     if (mode === 'github') {
       pane.append(field('Repository', url),
@@ -152,12 +165,13 @@ async function addDialog(recentFolders, existingCount) {
 
   const body = h('div', null, tabs, pane, info,
     h('div', { class: 'grid cols-2', style: { gap: '10px', marginTop: '12px' } }, field('Name', name), field('Description', desc)),
+    field('Start command', start.el, 'Optional. Adds a Start button that runs this in a terminal in the project folder.'),
     field('Color', color.el));
 
   return dialog({
     title: 'Add project', okLabel: 'Add project', busyLabel: 'Working…', body,
     onOk: async () => {
-      const common = { name: name.value.trim(), description: desc.value.trim(), color: color.value };
+      const common = { name: name.value.trim(), description: desc.value.trim(), color: color.value, startCommand: start.input.value.trim() };
       if (mode === 'github') {
         const u = url.value.trim();
         if (!u) throw new Error('Paste a GitHub URL or owner/repo.');
@@ -188,8 +202,10 @@ function editDialog(p) {
   const repo = h('input', { type: 'text', value: p.repoUrl || '', placeholder: 'https://github.com/owner/repo' });
   const folder = folderInput(p.path || '');
   const color = colorPicker(p.color);
+  const start = startField(p.startCommand || '', (p.local && p.local.startSuggestions) || []);
   const body = h('div', null,
     h('div', { class: 'grid cols-2', style: { gap: '10px' } }, field('Name', name), field('Description', desc)),
+    field('Start command', start.el, 'Runs in a terminal in the project folder when you click Start. Join steps with &&.'),
     field('GitHub repo', repo), field('Folder', folder.el), field('Color', color.el));
   return dialog({
     title: `Edit ${p.name}`, okLabel: 'Save', body,
@@ -199,7 +215,7 @@ function editDialog(p) {
         const r = await api('projects.inspect', path);
         if (!r.exists) throw new Error(`Folder not found: ${path}`);
       }
-      await api('projects.update', p.id, { name: name.value.trim(), description: desc.value.trim(), repoUrl: repo.value.trim() || null, path, color: color.value });
+      await api('projects.update', p.id, { name: name.value.trim(), description: desc.value.trim(), repoUrl: repo.value.trim() || null, path, color: color.value, startCommand: start.input.value.trim() });
       return true;
     },
   });
@@ -277,6 +293,9 @@ export async function render(el, param) {
     openProject(projectKey(added), true);
   }
 
+  const canStart = (p) => !!(p.startCommand && p.path && p.local && p.local.exists);
+  const startProject = (p) => guarded(() => api('projects.start', p.id), `Started ${p.name} in a terminal`);
+
   function card(p) {
     const pinned = prefs.isPinned(p.key);
     const missing = p.path && p.local && !p.local.exists;
@@ -284,7 +303,8 @@ export async function render(el, param) {
       onclick: (e) => { e.stopPropagation(); prefs.togglePin(p.key); drawGrid(); } }, pinned ? '★' : '☆');
     return h('div', { class: `card proj-card ${openKey === p.key ? 'open' : ''}`, tabindex: '0', style: { borderLeftColor: p.color },
       onclick: () => openProject(p.key, true), onkeydown: (e) => { if (e.key === 'Enter') openProject(p.key, true); } },
-      h('div', { class: 'row', style: { gap: '6px', flexWrap: 'nowrap' } }, h('div', { class: 'proj-name grow' }, p.name), star),
+      h('div', { class: 'row', style: { gap: '6px', flexWrap: 'nowrap' } }, h('div', { class: 'proj-name grow' }, p.name),
+        canStart(p) ? h('button', { class: 'btn sm start-btn', title: `Start: ${p.startCommand}`, onclick: (e) => { e.stopPropagation(); startProject(p); } }, '▶ Start') : null, star),
       h('div', { class: 'muted small mono ellipsis', title: p.path || p.repoUrl }, p.repoUrl ? `⌥ ${repoShort(p.repoUrl)}` : p.path),
       p.description ? h('div', { class: 'small ellipsis proj-desc', title: p.description }, p.description) : null,
       h('div', { class: 'kpi-row', style: { gridTemplateColumns: 'repeat(3,1fr)', marginTop: '10px' } },
@@ -382,8 +402,9 @@ export async function render(el, param) {
         h('button', { class: 'btn sm', title: 'Edit name, repo, folder, color', onclick: async () => { if (await editDialog(p)) { const np = (await api('projects.list')).find((x) => x.id === p.id); afterChange(np && projectKey(np)); } } }, 'Edit'),
         h('button', { class: 'btn sm', title: 'Close (Esc)', onclick: closeProject }, '✕')),
       p.description ? h('p', { class: 'small', style: { margin: '8px 0 0' } }, p.description) : null,
+      hasDir ? startRow(p) : null,
       h('div', { class: 'row', style: { margin: '10px 0 12px', gap: '6px' } },
-        hasDir ? h('a', { class: 'btn sm primary', href: `#/run?cwd=${encodeURIComponent(p.path)}` }, '▶ New run here') : null,
+        hasDir ? h('a', { class: 'btn sm', href: `#/run?cwd=${encodeURIComponent(p.path)}` }, 'New Claude run') : null,
         hasDir ? h('button', { class: 'btn sm', onclick: () => guarded(() => api('terminal.open', { cwd: p.path })) }, 'Open terminal') : null,
         hasDir ? h('button', { class: 'btn sm', onclick: () => guarded(() => api('shell.openPath', p.path)) }, 'Open folder') : null,
         p.repoUrl ? h('a', { class: 'btn sm', href: p.repoUrl, target: '_blank' }, 'Open on GitHub') : null),
@@ -404,6 +425,27 @@ export async function render(el, param) {
           h('div', { class: 'tbody md', html: md(t || '') })));
       }
     }
+  }
+
+  /** Start button with its command, or one-click suggestions when the project has no command yet. */
+  function startRow(p) {
+    if (p.startCommand) {
+      return h('div', { class: 'start-row' },
+        h('button', { class: 'btn primary', onclick: () => startProject(p) }, '▶ Start'),
+        h('code', { class: 'ellipsis grow', title: p.startCommand }, p.startCommand),
+        h('button', { class: 'btn sm', title: 'Change the start command', onclick: () => editAndRefresh(p) }, 'Change'));
+    }
+    const sugg = (p.local && p.local.startSuggestions) || [];
+    const save = (cmd) => guarded(async () => { await api('projects.update', p.id, { startCommand: cmd }); await afterChange(p.key); }, 'Start command saved');
+    return h('div', { class: 'start-row muted small' },
+      h('span', null, 'No start command.'),
+      sugg.length ? h('span', null, 'Use:') : null,
+      sugg.map((c) => h('button', { class: 'chip', onclick: () => save(c) }, c)),
+      h('button', { class: 'btn sm', onclick: () => editAndRefresh(p) }, sugg.length ? 'Other…' : 'Set one…'));
+  }
+
+  async function editAndRefresh(p) {
+    if (await editDialog(p)) { const np = (await api('projects.list')).find((x) => x.id === p.id); afterChange(np && projectKey(np)); }
   }
 
   function drawOverview(p, body, hasDir) {

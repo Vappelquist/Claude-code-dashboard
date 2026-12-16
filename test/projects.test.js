@@ -62,3 +62,9 @@ test('clone runs git clone into parent/repo', async () => {
 test('clone rejects a bad url', async () => {
   await assert.rejects(P.clone({ url: 'nope', parent: 'C:\\P', run: async () => {}, exists: () => false, isEmpty: () => true }), /GitHub/);
 });
+
+test('startCommand is kept on one line', () => {
+  const { list, project } = P.addProject([], { path: 'C:\\A', startCommand: '  npm run dev  ' });
+  assert.strictEqual(project.startCommand, 'npm run dev');
+  assert.strictEqual(P.updateProject(list, project.id, { startCommand: 'a\r\nb' })[0].startCommand, 'a b');
+});

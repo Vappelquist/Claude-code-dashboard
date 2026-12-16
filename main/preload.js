@@ -8,7 +8,7 @@ const CHANNELS = [
   'pricing.get', 'pricing.set', 'runner.start', 'runner.stop', 'runner.version',
   'terminal.open', 'shell.openPath', 'clipboard.write', 'dialog.pickFolder', 'dialog.saveText',
   'templates.list', 'templates.save', 'projects.known', 'file.read', 'mcp.list', 'mcp.plan', 'mcp.apply',
-  'alerts.get', 'alerts.set', 'runner.locate', 'projects.list', 'projects.inspect', 'projects.add', 'projects.update', 'projects.remove', 'projects.defaults', 'projects.clone',
+  'alerts.get', 'alerts.set', 'runner.locate', 'projects.list', 'projects.inspect', 'projects.add', 'projects.update', 'projects.remove', 'projects.defaults', 'projects.clone', 'projects.start',
 ];
 const PUSH = ['transcripts-changed', 'runner-event'];
 

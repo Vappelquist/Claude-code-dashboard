@@ -45,6 +45,7 @@ function normalizeProject(p, i = 0) {
     description: String(p.description || '').slice(0, 300),
     color: /^#[0-9a-f]{6}$/i.test(p.color || '') ? p.color : COLORS[i % COLORS.length],
     notes: String(p.notes || ''),
+    startCommand: String(p.startCommand || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 500),
     links: (Array.isArray(p.links) ? p.links : [])
       .filter((l) => l && /^https?:\/\//i.test(String(l.url || '').trim()))
       .map((l) => ({ label: String(l.label || '').trim().slice(0, 60), url: String(l.url).trim() })),

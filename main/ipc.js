@@ -14,7 +14,9 @@ const { exportMarkdown } = require('./data/export');
 const { DEFAULT_PRICES } = require('./data/pricing');
 const { normalizeLimits } = require('./data/alerts');
 const projectsStore = require('./data/projects');
+const projstart = require('./projstart');
 const os = require('os');
+const { cleanEnv } = require('./claudebin');
 
 const appFile = (name) => path.join(paths.appDataDir(), name);
 const readAppJson = (name, dflt) => { try { return JSON.parse(fs.readFileSync(appFile(name), 'utf8')); } catch { return dflt; } };
@@ -81,7 +83,7 @@ function register({ index, runner, getWindow, onRunFinished, onAlertsChanged = (
   const inspect = (dir) => {
     const claudeMdPath = path.join(dir, 'CLAUDE.md');
     return { name: path.basename(dir), repoUrl: projectsStore.readGitRemote(dir), claudeMdPath,
-      hasClaudeMd: fs.existsSync(claudeMdPath), exists: isDir(dir) };
+      hasClaudeMd: fs.existsSync(claudeMdPath), exists: isDir(dir), startSuggestions: isDir(dir) ? projstart.suggestStartCommands(dir) : [] };
   };
   handle('projects.list', () => readProjects().map((p) => ({ ...p, ...(p.path ? { local: inspect(p.path) } : {}) })));
   handle('projects.inspect', (dir) => inspect(String(dir)));
@@ -93,15 +95,29 @@ function register({ index, runner, getWindow, onRunFinished, onAlertsChanged = (
   });
   handle('projects.update', (id, patch) => { writeAppJson('projects.json', projectsStore.updateProject(readProjects(), id, patch)); return true; });
   handle('projects.remove', (id) => { writeAppJson('projects.json', projectsStore.removeProject(readProjects(), id)); return true; });
+  handle('projects.start', (id) => {
+    const p = readProjects().find((x) => x.id === id);
+    if (!p) throw new Error('Project not found.');
+    if (!p.path || !isDir(p.path)) throw new Error(`The project folder is missing: ${p.path || '(none)'}`);
+    const win = process.platform === 'win32';
+    const script = win ? projstart.startScript({ cwd: p.path, command: p.startCommand, title: p.name })
+      : projstart.startShellScript({ cwd: p.path, command: p.startCommand });
+    const dir = path.join(paths.appDataDir(), 'start');
+    fs.mkdirSync(dir, { recursive: true });
+    const scriptPath = path.join(dir, `${String(p.id).replace(/[^A-Za-z0-9-]/g, '')}.${win ? 'cmd' : 'sh'}`);
+    fs.writeFileSync(scriptPath, script, 'utf8');
+    projstart.launch({ cwd: p.path, scriptPath, title: p.name, env: cleanEnv(process.env) });
+    return true;
+  });
   handle('projects.defaults', () => ({ cloneParent: readAppJson('projects-prefs.json', {}).cloneParent || path.join(os.homedir(), 'Projects') }));
-  handle('projects.clone', async ({ url, parent, name, description, color } = {}) => {
+  handle('projects.clone', async ({ url, parent, name, description, color, startCommand } = {}) => {
     const target = projectsStore.cloneTarget(parent, url);
     // Fail on a duplicate before spending time on the download.
     projectsStore.addProject(readProjects(), { path: target, repoUrl: url });
     fs.mkdirSync(parent, { recursive: true });
     await projectsStore.clone({ url, parent });
     writeAppJson('projects-prefs.json', { ...readAppJson('projects-prefs.json', {}), cloneParent: parent });
-    const r = projectsStore.addProject(readProjects(), { path: target, repoUrl: url, name, description, color });
+    const r = projectsStore.addProject(readProjects(), { path: target, repoUrl: url, name, description, color, startCommand });
     writeAppJson('projects.json', r.list);
     return r.project;
   });
