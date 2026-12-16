@@ -1,5 +1,7 @@
 import { h, clear, toast } from './lib/dom.js';
 import { openPalette } from './lib/search.js';
+import * as prefs from './lib/projprefs.js';
+
 
 export const NAV = [
   { group: 'Insight', items: [
@@ -44,14 +46,25 @@ const VIEWS = {
 const sidebar = document.getElementById('sidebar');
 const main = document.getElementById('main');
 
-function renderSidebar(active) {
+let activeView = null;
+function renderSidebar(active = activeView) {
+  activeView = active;
   clear(sidebar);
   sidebar.append(h('div', { class: 'brand' }, h('div', { class: 'logo' }, 'C'), 'Claude Code'));
+  const last = prefs.lastOpen();
+  const openNow = active === 'projects' ? decodeURIComponent(location.hash.replace(/^#\/projects\/?/, '')) : null;
   for (const g of NAV) {
     sidebar.append(h('div', { class: 'group' }, g.group));
     for (const it of g.items) {
-      sidebar.append(h('a', { class: `nav ${active === it.id || (active === 'session' && it.id === 'sessions') ? 'active' : ''}`, href: `#/${it.id}` },
+      // The Projects link returns to the project that was open last.
+      const href = it.id === 'projects' && last ? prefs.projectHref(last) : `#/${it.id}`;
+      sidebar.append(h('a', { class: `nav ${active === it.id || (active === 'session' && it.id === 'sessions') ? 'active' : ''}`, href },
         h('span', { class: 'ico' }, it.ico), it.label));
+      if (it.id === 'projects') {
+        for (const cwd of prefs.recent().slice(0, 3)) {
+          sidebar.append(h('a', { class: `nav sub ${openNow === cwd ? 'current' : ''}`, href: prefs.projectHref(cwd), title: cwd }, prefs.nameOf(cwd)));
+        }
+      }
     }
   }
   sidebar.append(h('div', { class: 'spacer' }));
@@ -88,6 +101,7 @@ async function route() {
 }
 
 window.addEventListener('hashchange', route);
+window.addEventListener('projprefs-changed', () => renderSidebar());
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(NAV); }
 });

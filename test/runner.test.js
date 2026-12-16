@@ -66,3 +66,35 @@ test('version returns null when the command is missing', async () => {
   const r = createRunner({ claude: { cmd: 'definitely-not-a-real-cmd-xyz', args: [], shell: false } });
   assert.equal(await r.version(), null);
 });
+
+test('start reports how to install claude when it cannot be found', () => {
+  const events = [];
+  createRunner({ find: () => null }).start({ runId: 'r', prompt: 'x' }, (e) => events.push(e));
+  assert.equal(events.length, 1);
+  assert.equal(events[0].type, 'error');
+  assert.match(events[0].message, /Claude Code CLI not found/);
+});
+
+test('start runs the found claude without inherited Claude Code session variables', () => {
+  let seen = null;
+  const { EventEmitter } = require('events');
+  const spawnFn = (cmd, args, opts) => {
+    seen = { cmd, args, opts };
+    const c = new EventEmitter();
+    c.stdout = new EventEmitter(); c.stdout.setEncoding = () => {};
+    c.stderr = new EventEmitter(); c.stderr.setEncoding = () => {};
+    c.stdin = { on: () => {}, end: () => {} };
+    return c;
+  };
+  const saved = { a: process.env.CLAUDECODE, b: process.env.CLAUDE_CODE_SESSION_ID };
+  process.env.CLAUDECODE = '1'; process.env.CLAUDE_CODE_SESSION_ID = 'parent';
+  try {
+    createRunner({ find: () => ({ cmd: 'C:\\x\\claude.exe', args: [], shell: false }), spawnFn }).start({ runId: 'r', prompt: 'hi' }, () => {});
+  } finally {
+    for (const [k, v] of [['CLAUDECODE', saved.a], ['CLAUDE_CODE_SESSION_ID', saved.b]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  }
+  assert.equal(seen.cmd, 'C:\\x\\claude.exe');
+  assert.equal(seen.opts.env.CLAUDECODE, undefined);
+  assert.equal(seen.opts.env.CLAUDE_CODE_SESSION_ID, undefined);
+  assert.ok(seen.opts.env.PATH || seen.opts.env.Path);
+});

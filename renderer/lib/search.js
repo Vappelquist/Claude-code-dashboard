@@ -1,5 +1,6 @@
 import { h, clear, api, debounce } from './dom.js';
 import { ago } from './format.js';
+import { projectHref } from './projprefs.js';
 
 let open = false;
 
@@ -41,7 +42,11 @@ export async function openPalette(nav) {
           go: () => { location.hash = `#/history?q=${encodeURIComponent(q)}`; } }));
       } catch { /* ignore */ }
     }
-    items = [...navItems.filter((n) => m(n.text)), ...ss, ...hs];
+    let added = [];
+    try { added = await api('projects.list'); } catch { /* ignore */ }
+    const ps = added.filter((p) => m(p.name) || m(p.path || p.repoUrl || '')).slice(0, 10)
+      .map((p) => ({ kind: 'project', text: p.name, meta: p.path || p.repoUrl, go: () => { location.hash = projectHref(p.path || p.repoUrl || p.id); } }));
+    items = [...navItems.filter((n) => m(n.text)), ...ps, ...ss, ...hs];
     sel = 0;
     draw();
   }, 120);

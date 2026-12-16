@@ -51,7 +51,7 @@ function emptySession(id, projectKey) {
     id, projectKey, cwd: null, gitBranch: null, version: null, title: '', start: null, end: null,
     userMsgs: 0, assistantMsgs: 0,
     tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-    costUsd: 0, unknownModel: false, models: {}, tools: {}, toolErrors: 0,
+    costUsd: 0, activeMs: 0, unknownModel: false, models: {}, tools: {}, toolErrors: 0,
     bashCommands: [], editedFiles: [], skippedLines: 0, daily: {}, entries: [],
     toolErrorsByName: {}, costByModel: {},
   };
@@ -146,7 +146,17 @@ function parseSessionFile(filePath, overrides) {
     s.skippedLines += sub.skipped;
     addEntries(s, sub.items, overrides, seen, true);
   }
+  s.activeMs = activeTime(s.entries);
   return s;
+}
+
+const ACTIVE_GAP_MS = 5 * 60e3;
+/** Time actually spent working: the sum of gaps of at most 5 minutes between timestamped entries. */
+function activeTime(entries) {
+  const ts = entries.map((e) => (e && e.timestamp ? Date.parse(e.timestamp) : NaN)).filter((x) => !isNaN(x)).sort((a, b) => a - b);
+  let ms = 0;
+  for (let i = 1; i < ts.length; i++) { const gap = ts[i] - ts[i - 1]; if (gap <= ACTIVE_GAP_MS) ms += gap; }
+  return ms;
 }
 
 const summary = (s) => { const { entries, ...rest } = s; return rest; };
@@ -201,8 +211,12 @@ function computeStats(sessions, { from, to } = {}) {
     // Token, cost and prompt totals come from the per-day buckets inside the range, so a long or
     // resumed session only contributes the activity that actually happened in the range.
     let sTokens = 0, sCost = 0;
+    const pk = s.projectKey;
+    const P = projects[pk] || (projects[pk] = { projectKey: pk, cwd: s.cwd, sessions: 0, tokens: 0, costUsd: 0, last: 0, days: {} });
     for (const [dk, d] of Object.entries(s.daily)) {
       if ((fromKey && dk < fromKey) || (toKey && dk > toKey)) continue;
+      const PD = P.days[dk] || (P.days[dk] = { tokens: 0, costUsd: 0 });
+      PD.tokens += d.tokens; PD.costUsd += d.costUsd;
       st.prompts += d.prompts || 0;
       for (const k of ['input', 'output', 'cacheRead', 'cacheWrite']) st.tokens[k] += d[k] || 0;
       st.costUsd += d.costUsd;
@@ -227,8 +241,6 @@ function computeStats(sessions, { from, to } = {}) {
     }
     for (const c of s.bashCommands) { const k = c.split('\n')[0].slice(0, 200); bash[k] = (bash[k] || 0) + 1; }
     for (const f of s.editedFiles) files[f] = (files[f] || 0) + 1;
-    const pk = s.projectKey;
-    const P = projects[pk] || (projects[pk] = { projectKey: pk, cwd: s.cwd, sessions: 0, tokens: 0, costUsd: 0, last: 0 });
     P.sessions++;
     P.tokens += sTokens;
     P.costUsd += sCost;

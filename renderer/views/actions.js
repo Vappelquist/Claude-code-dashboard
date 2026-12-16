@@ -12,12 +12,12 @@ async function editTemplate(t = { name: '', prompt: '' }) {
 }
 
 export async function render(el) {
-  const [projects, version, live] = await Promise.all([api('projects.known'), api('runner.version'), api('sessions.live')]);
+  const [projects, version, live, loc] = await Promise.all([api('projects.known'), api('runner.version'), api('sessions.live'), api('runner.locate')]);
   const tplBox = h('div');
   el.append(h('h1', null, 'Quick Actions'), h('p', { class: 'sub' }, 'Shortcuts for starting Claude Code work.'),
     h('div', { class: 'grid cols-3', style: { marginBottom: '14px' } },
       h('div', { class: 'card kpi' }, h('div', { class: 'label' }, 'Claude Code CLI'), h('div', { class: 'value', style: { fontSize: '18px' } }, version || 'Not found'),
-        h('div', { class: 'meta' }, version ? 'claude is on PATH' : h('span', null, 'Install: ', h('code', null, 'npm install -g @anthropic-ai/claude-code')))),
+        h('div', { class: 'meta' }, version && loc ? h('span', { title: loc.cmd }, `From ${loc.source}`) : h('span', null, 'Install: ', h('code', null, 'npm install -g @anthropic-ai/claude-code')))),
       h('div', { class: 'card kpi' }, h('div', { class: 'label' }, 'Running sessions'), h('div', { class: 'value', style: { fontSize: '18px' } }, String(live.length)),
         h('div', { class: 'meta' }, live.map((l) => `${f.projectName(l.cwd)} · ${l.entrypoint || l.kind || ''} · ${l.status || ''}`).join('\n') || 'none')),
       h('div', { class: 'card kpi' }, h('div', { class: 'label' }, 'New terminal session'),

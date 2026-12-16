@@ -1,7 +1,7 @@
 'use strict';
 const child_process = require('child_process');
+const { findClaude, cleanEnv, INSTALL_HINT } = require('./claudebin');
 
-const DEFAULT_CLAUDE = { cmd: 'claude', args: [], shell: process.platform === 'win32' };
 const SAFE_ARG = /^[\w.:@\-\/\[\]]+$/;
 
 function parseLines(buffer) {
@@ -26,11 +26,14 @@ const UNSAFE_CWD = /["&|<>^%;!\r\n]/;
 function checkCwd(cwd) {
   if (!cwd || UNSAFE_CWD.test(cwd)) throw new Error(`Unsupported characters in folder path for terminal launch: ${cwd}`);
 }
+const quoteIfSpaced = (p) => (/\s/.test(p) ? `"${p}"` : p);
+
 /** Command line for `cmd.exe /c <this>` (run with windowsVerbatimArguments). */
-function terminalFallbackCommand(cwd, resume) {
+function terminalFallbackCommand(cwd, resume, claudeCmd = 'claude') {
   checkCwd(cwd);
   if (resume && !SAFE_ARG.test(resume)) throw new Error('Invalid session id');
-  return `start "" /D "${cwd}" cmd /k claude${resume ? ` --resume ${resume}` : ''}`;
+  if (UNSAFE_CWD.test(claudeCmd)) throw new Error(`Unsupported characters in claude path: ${claudeCmd}`);
+  return `start "" /D "${cwd}" cmd /k ${quoteIfSpaced(claudeCmd)}${resume ? ` --resume ${resume}` : ''}`;
 }
 
 function killTree(child) {
@@ -43,22 +46,30 @@ function killTree(child) {
   }
 }
 
-function createRunner({ claude = DEFAULT_CLAUDE, spawnFn = child_process.spawn } = {}) {
+/**
+ * claude: { cmd, args, shell } to use. Omit it to look claude up (PATH, install folders, the Claude
+ * desktop app's copy) on every call, so installing Claude Code later works without a restart.
+ */
+function createRunner({ claude = null, spawnFn = child_process.spawn, find = findClaude } = {}) {
   const runs = new Map();
+  const resolveClaude = () => claude || find();
   // With shell:true Node concatenates args anyway; pass one string (all args are validated safe tokens).
-  const spawnClaude = (args, opts) => (claude.shell
-    ? spawnFn([claude.cmd, ...args].join(' '), { ...opts, shell: true })
-    : spawnFn(claude.cmd, args, opts));
+  const spawnClaude = (c, args, opts) => (c.shell
+    ? spawnFn([quoteIfSpaced(c.cmd), ...args].join(' '), { ...opts, shell: true })
+    : spawnFn(c.cmd, args, opts));
 
   function start({ runId, prompt, cwd, model, permissionMode, resume }, onEvent) {
+    const c = resolveClaude();
+    if (!c) { onEvent({ type: 'error', message: INSTALL_HINT }); return; }
     let args;
-    try { args = [...claude.args, ...buildArgs({ model, permissionMode, resume })]; }
+    try { args = [...c.args, ...buildArgs({ model, permissionMode, resume })]; }
     catch (e) { onEvent({ type: 'error', message: e.message }); return; }
     let child;
     let done = false;
     const finish = (ev) => { if (done) return; done = true; runs.delete(runId); onEvent(ev); };
     try {
-      child = spawnClaude(args, { cwd: cwd || undefined, windowsHide: true, env: process.env });
+      // A run is its own session: drop variables inherited from a Claude Code session that started the dashboard.
+      child = spawnClaude(c, args, { cwd: cwd || undefined, windowsHide: true, env: cleanEnv(process.env) });
     } catch (e) {
       finish({ type: 'error', message: e.message });
       return;
@@ -92,10 +103,12 @@ function createRunner({ claude = DEFAULT_CLAUDE, spawnFn = child_process.spawn }
 
   function version() {
     return new Promise((resolve) => {
+      const c = resolveClaude();
+      if (!c) { resolve(null); return; }
       let out = '';
       let child;
       try {
-        child = spawnClaude([...claude.args, '--version'], { windowsHide: true });
+        child = spawnClaude(c, [...c.args, '--version'], { windowsHide: true, env: cleanEnv(process.env) });
       } catch { resolve(null); return; }
       child.stdout.on('data', (d) => { out += d; });
       child.on('error', () => resolve(null));
@@ -104,30 +117,39 @@ function createRunner({ claude = DEFAULT_CLAUDE, spawnFn = child_process.spawn }
     });
   }
 
+  /** Where claude was found, for the UI: { cmd, source } or null. */
+  function locate() {
+    const c = resolveClaude();
+    return c ? { cmd: c.cmd, source: c.source || 'configured' } : null;
+  }
+
   function openTerminal({ cwd, resume } = {}) {
     if (resume && !SAFE_ARG.test(resume)) throw new Error('Invalid session id');
     if (process.platform === 'win32') checkCwd(cwd);
-    const claudeArgs = ['claude', ...(resume ? ['--resume', resume] : [])];
+    const c = resolveClaude();
+    if (!c) throw new Error(INSTALL_HINT);
+    const claudeArgs = [c.cmd, ...c.args, ...(resume ? ['--resume', resume] : [])];
+    const env = cleanEnv(process.env);
     if (process.platform !== 'win32') {
-      const c = spawnFn('x-terminal-emulator', ['-e', ...claudeArgs], { cwd, detached: true, stdio: 'ignore' });
-      c.on('error', () => {});
-      c.unref();
+      const t = spawnFn('x-terminal-emulator', ['-e', ...claudeArgs], { cwd, detached: true, stdio: 'ignore', env });
+      t.on('error', () => {});
+      t.unref();
       return;
     }
     const fallback = () => {
-      const c = spawnFn('cmd.exe', ['/d', '/s', '/c', `"${terminalFallbackCommand(cwd, resume)}"`],
-        { detached: true, stdio: 'ignore', windowsVerbatimArguments: true });
-      c.on('error', () => {});
-      c.unref();
+      const t = spawnFn('cmd.exe', ['/d', '/s', '/c', `"${terminalFallbackCommand(cwd, resume, c.cmd)}"`],
+        { detached: true, stdio: 'ignore', windowsVerbatimArguments: true, env });
+      t.on('error', () => {});
+      t.unref();
     };
     try {
-      const c = spawnFn('wt.exe', ['-d', cwd, 'cmd', '/k', ...claudeArgs], { detached: true, stdio: 'ignore' });
-      c.on('error', fallback);
-      c.unref();
+      const t = spawnFn('wt.exe', ['-d', cwd, 'cmd', '/k', ...claudeArgs], { detached: true, stdio: 'ignore', env });
+      t.on('error', fallback);
+      t.unref();
     } catch { fallback(); }
   }
 
-  return { start, stop, isRunning, version, openTerminal };
+  return { start, stop, isRunning, version, locate, openTerminal };
 }
 
 module.exports = { createRunner, parseLines, buildArgs, terminalFallbackCommand };
