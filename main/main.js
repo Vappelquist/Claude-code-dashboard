@@ -7,6 +7,7 @@ const transcripts = require('./data/transcripts');
 const { createRunner } = require('./runner');
 const { watchDir } = require('./data/watch');
 const ipc = require('./ipc');
+const alerts = require('./data/alerts');
 
 let win = null;
 let tray = null;
@@ -29,13 +30,17 @@ function makeIcon(size = 32) {
   return nativeImage.createFromBitmap(buf, { width: size, height: size });
 }
 
-function readOverrides() {
-  try { return JSON.parse(fs.readFileSync(path.join(paths.appDataDir(), 'pricing.json'), 'utf8')); } catch { return {}; }
+const readAppJson = (name, dflt) => { try { return JSON.parse(fs.readFileSync(path.join(paths.appDataDir(), name), 'utf8')); } catch { return dflt; } };
+const readOverrides = () => readAppJson('pricing.json', {});
+
+// hash is a route such as '/overview'.
+function showWindow(hash) {
+  if (!win) return createWindow(hash);
+  win.show(); win.focus();
+  if (hash) win.webContents.executeJavaScript(`location.hash = ${JSON.stringify('#' + hash)}`).catch(() => {});
 }
 
-const fmtTokens = (n) => (n >= 1e9 ? (n / 1e9).toFixed(2) + 'B' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'K' : String(n));
-
-function createWindow() {
+function createWindow(hash) {
   win = new BrowserWindow({
     width: 1400, height: 900, minWidth: 1000, minHeight: 640,
     backgroundColor: '#0f1115', title: 'Claude Code Dashboard', icon: makeIcon(64), autoHideMenuBar: true,
@@ -45,7 +50,7 @@ function createWindow() {
     },
   });
   win.setMenuBarVisibility(false);
-  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'), hash ? { hash } : undefined);
   // Links open in the default browser, never inside the app.
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) require('electron').shell.openExternal(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
@@ -96,21 +101,34 @@ app.whenReady().then(async () => {
   const index = transcripts.createIndex(paths.projectsDir(), readOverrides);
   const runner = createRunner();
 
+  // Refreshes the tray tooltip/menu and sends any usage alerts that are due.
   const updateTray = () => {
     if (!tray) return;
     const st = index.stats({ from: new Date().setHours(0, 0, 0, 0) });
-    const label = `Today: ${fmtTokens(st.tokens.total)} tokens · $${st.costUsd.toFixed(2)} (est.)`;
+    const limits = readAppJson('alerts.json', {});
+    const label = alerts.trayLabel(st, limits);
     tray.setToolTip(`Claude Code Dashboard\n${label}`);
     tray.setContextMenu(Menu.buildFromTemplate([
       { label, enabled: false },
       { type: 'separator' },
-      { label: 'Show dashboard', click: () => { if (!win) createWindow(); else { win.show(); win.focus(); } } },
+      { label: 'Show dashboard', click: () => showWindow() },
+      { label: 'Usage alerts…', click: () => showWindow('/settings?tab=alerts') },
       { label: 'Quit', click: () => app.quit() },
     ]));
+
+    const { alerts: due, state } = alerts.checkAlerts({ stats: st, limits, state: readAppJson('alerts-state.json', {}), day: alerts.dayKey() });
+    if (!due.length) return;
+    ipc.writeAppJson('alerts-state.json', state);
+    if (!Notification.isSupported() || process.env.CCD_SMOKE) return;
+    for (const a of due) {
+      const n = new Notification({ ...alerts.alertMessage(a), icon: makeIcon(64) });
+      n.on('click', () => showWindow('/overview'));
+      n.show();
+    }
   };
 
   ipc.register({
-    index, runner, getWindow: () => win,
+    index, runner, getWindow: () => win, onAlertsChanged: () => updateTray(),
     onRunFinished: (opts, ev) => {
       if (!Notification.isSupported()) return;
       const ok = ev.type === 'exit' && ev.code === 0;
@@ -126,8 +144,10 @@ app.whenReady().then(async () => {
   createWindow();
 
   tray = new Tray(makeIcon(16));
-  tray.on('click', () => { if (!win) createWindow(); else { win.show(); win.focus(); } });
+  tray.on('click', () => showWindow());
   updateTray();
+  // Re-check every 5 minutes so "today" rolls over at midnight even without new activity.
+  setInterval(updateTray, 5 * 60e3);
 
   watchDir(paths.projectsDir(), async () => {
     await index.refresh();

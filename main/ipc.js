@@ -12,6 +12,7 @@ const plugins = require('./data/plugins');
 const mcp = require('./data/mcp');
 const { exportMarkdown } = require('./data/export');
 const { DEFAULT_PRICES } = require('./data/pricing');
+const { normalizeLimits } = require('./data/alerts');
 
 const appFile = (name) => path.join(paths.appDataDir(), name);
 const readAppJson = (name, dflt) => { try { return JSON.parse(fs.readFileSync(appFile(name), 'utf8')); } catch { return dflt; } };
@@ -38,7 +39,7 @@ function liveSessions() {
   return out.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
 }
 
-function register({ index, runner, getWindow, onRunFinished }) {
+function register({ index, runner, getWindow, onRunFinished, onAlertsChanged = () => {} }) {
   const knownProjects = () => {
     const set = new Set(index.knownProjects());
     const cj = config.readJson(paths.claudeJson()).data;
@@ -103,7 +104,16 @@ function register({ index, runner, getWindow, onRunFinished }) {
     index.invalidate();
     await index.refresh();
     const w = getWindow(); if (w) w.webContents.send('transcripts-changed');
+    onAlertsChanged();
     return true;
+  });
+
+  handle('alerts.get', () => normalizeLimits(readAppJson('alerts.json', {})));
+  handle('alerts.set', (limits) => {
+    const clean = normalizeLimits(limits);
+    writeAppJson('alerts.json', clean);
+    onAlertsChanged();
+    return clean;
   });
 
   handle('templates.list', () => readAppJson('templates.json', [
@@ -146,4 +156,4 @@ function register({ index, runner, getWindow, onRunFinished }) {
   return { knownProjects, readPricing: () => readAppJson('pricing.json', {}) };
 }
 
-module.exports = { register, liveSessions };
+module.exports = { register, liveSessions, writeAppJson };
