@@ -26,7 +26,7 @@ function setPath(o, k, v) {
 export async function render(el, _p, query) {
   const scopes = await settingsScopes();
   let current = query.get('file') || scopes[0].path;
-  let tab = 'form';
+  let tab = ['form', 'raw', 'pricing', 'alerts'].includes(query.get('tab')) ? query.get('tab') : 'form';
   const body = h('div');
   const tabs = h('div', { class: 'tabs' });
   el.append(h('h1', null, 'Settings'), h('p', { class: 'sub' }, 'Claude Code settings.json files. Project settings override user settings; local overrides project.'),
@@ -34,9 +34,10 @@ export async function render(el, _p, query) {
 
   const setTab = (t) => { tab = t; draw(); };
   async function draw() {
-    clear(tabs).append(...[['form', 'Editor'], ['raw', 'Raw JSON'], ['pricing', 'Cost estimates']].map(([k, l]) => h('button', { class: tab === k ? 'active' : '', onclick: () => setTab(k) }, l)));
+    clear(tabs).append(...[['form', 'Editor'], ['raw', 'Raw JSON'], ['pricing', 'Cost estimates'], ['alerts', 'Usage alerts']].map(([k, l]) => h('button', { class: tab === k ? 'active' : '', onclick: () => setTab(k) }, l)));
     clear(body);
     if (tab === 'pricing') return drawPricing(body);
+    if (tab === 'alerts') return drawAlerts(body);
     const r = await loadJson(current);
     if (invalidJsonGuard(body, current, r, draw)) return;
     const data = r.data || {};
@@ -126,6 +127,23 @@ export async function render(el, _p, query) {
         }
         await api('pricing.set', next);
       }, 'Prices saved; estimates recalculated') }, 'Save prices')));
+  }
+  async function drawAlerts(box) {
+    const [limits, today] = await Promise.all([api('alerts.get'), api('stats.get', 'today')]);
+    const tokens = h('input', { type: 'number', min: '0', step: '100000', value: limits.tokens != null ? limits.tokens : '', placeholder: 'No limit' });
+    const cost = h('input', { type: 'number', min: '0', step: '0.5', value: limits.costUsd != null ? limits.costUsd : '', placeholder: 'No limit' });
+    const used = (n, lim, fmt) => (lim ? `Today: ${fmt(n)} (${Math.round((n / lim) * 100)}%)` : `Today: ${fmt(n)}`);
+    const fmtTok = (n) => n.toLocaleString('en-US');
+    const fmtUsd = (n) => `$${n.toFixed(2)}`;
+    box.append(
+      h('p', { class: 'secondary' }, 'Get a Windows notification when today\'s usage reaches 80% and 100% of a limit. Each alert is sent once per day. The tray icon\'s tooltip shows how close you are. Costs are API-equivalent estimates from the Cost estimates tab. Leave a field empty for no limit.'),
+      h('div', { class: 'card' }, h('div', { class: 'grid cols-2' },
+        h('label', { class: 'field' }, 'Daily token limit', tokens, h('span', { class: 'muted small' }, used(today.tokens.total, limits.tokens, fmtTok))),
+        h('label', { class: 'field' }, 'Daily cost limit (USD, est.)', cost, h('span', { class: 'muted small' }, used(today.costUsd, limits.costUsd, fmtUsd))))),
+      h('div', { class: 'row', style: { marginTop: '12px' } },
+        h('button', { class: 'btn primary', onclick: () => guarded(async () => {
+          await api('alerts.set', { tokens: tokens.value, costUsd: cost.value }); draw();
+        }, 'Alert limits saved') }, 'Save limits')));
   }
   await draw();
 }

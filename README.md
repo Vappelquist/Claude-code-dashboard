@@ -21,7 +21,7 @@ Or double-click `Start Dashboard.cmd`. Closing the window keeps the app in the s
 - **Prompt History**: search everything you've typed, copy it, run it again, or jump to its session.
 
 **Control** (every save shows a diff, makes a backup, and refuses to overwrite a file that changed on disk in the meantime)
-- **Settings**: a form plus raw JSON for user, project and local `settings.json`. A cost-estimate price table is under *Settings → Cost estimates*.
+- **Settings**: a form plus raw JSON for user, project and local `settings.json`. A cost-estimate price table is under *Settings → Cost estimates*. Daily token and cost limits are under *Settings → Usage alerts*: you get a Windows notification at 80% and at 100% of a limit (each once per day), and the tray tooltip shows today's usage against them.
 - **Permissions**: allow, ask and deny rules, default mode, and additional directories.
 - **Hooks**: per-event hooks with templates (log Bash, toast on Stop, block `.env` edits, run Prettier).
 - **MCP Servers**: user, private-per-project and shared (`.mcp.json`) servers. You can add, edit and remove them.
